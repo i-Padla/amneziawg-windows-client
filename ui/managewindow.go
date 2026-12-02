@@ -24,6 +24,7 @@ type ManageTunnelsWindow struct {
 	tunnelsPage *TunnelsPage
 	logPage     *LogPage
 	updatePage  *UpdatePage
+	optionsPage *OptionsPage
 
 	tunnelChangedCB *manager.TunnelChangeCallback
 }
@@ -108,6 +109,11 @@ func NewManageTunnelsWindow() (*ManageTunnelsWindow, error) {
 		return nil, err
 	}
 	mtw.tabs.Pages().Add(mtw.logPage.TabPage)
+
+	if mtw.optionsPage, err = NewOptionsPage(); err != nil {  
+	return nil, err  
+ 	}  
+	mtw.tabs.Pages().Add(mtw.optionsPage.TabPage)
 
 	mtw.tunnelChangedCB = manager.IPCClientRegisterTunnelChange(mtw.onTunnelChange)
 	globalState, _ := manager.IPCClientGlobalState()
@@ -213,12 +219,12 @@ func (mtw *ManageTunnelsWindow) WndProc(hwnd win.HWND, msg uint32, wParam, lPara
 		}
 		if !mtw.Visible() {
 			mtw.tunnelsPage.listView.SelectFirstActiveTunnel()
-			if mtw.tabs.Pages().Len() != 3 {
+			if mtw.tabs.Pages().Len() != 4 {
 				mtw.tabs.SetCurrentIndex(0)
 			}
 		}
-		if mtw.tabs.Pages().Len() == 3 {
-			mtw.tabs.SetCurrentIndex(2)
+		if mtw.tabs.Pages().Len() == 4 {
+			mtw.tabs.SetCurrentIndex(3)
 		}
 		raise(mtw.Handle())
 		return 0
