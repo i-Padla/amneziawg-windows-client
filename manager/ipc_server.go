@@ -93,40 +93,42 @@ func (s *ManagerService) Start(tunnelName string) error {
 	}
 
 	// Figure out which tunnels have intersecting addresses/routes and stop those.
-	trackedTunnelsLock.Lock()
-	tt := make([]string, 0, len(trackedTunnels))
-	var inTransition string
-	for t, state := range trackedTunnels {
-		c2, err := conf.LoadFromName(t)
-		if err != nil || !c.IntersectsWith(c2) {
-			// If we can't get the config, assume it doesn't intersect.
-			continue
-		}
-		tt = append(tt, t)
-		if len(t) > 0 && (state == TunnelStarting || state == TunnelUnknown) {
-			inTransition = t
-			break
-		}
+	if !conf.AdminBool("AllowIntersectingRoutes") {  
+		trackedTunnelsLock.Lock()  
+		tt := make([]string, 0, len(trackedTunnels))  
+		var inTransition string  
+		for t, state := range trackedTunnels {  
+			c2, err := conf.LoadFromName(t)  
+			if err != nil || !c.IntersectsWith(c2) {  
+				// If we can't get the config, assume it doesn't intersect.  
+				continue  
+			}  
+			tt = append(tt, t)  
+			if len(t) > 0 && (state == TunnelStarting || state == TunnelUnknown) {  
+				inTransition = t  
+				break  
+			}  
+		}  
+		trackedTunnelsLock.Unlock()  
+		if len(inTransition) != 0 {  
+			return fmt.Errorf("Please allow the tunnel '%s' to finish activating", inTransition)  
+		}  
+  
+		// Stop those intersecting tunnels asynchronously.  
+		go func() {  
+			for _, t := range tt {  
+				s.Stop(t)  
+			}  
+			for _, t := range tt {  
+				state, err := s.State(t)  
+				if err == nil && (state == TunnelStarted || state == TunnelStarting) {  
+					log.Printf("[%s] Trying again to stop zombie tunnel", t)  
+					s.Stop(t)  
+					time.Sleep(time.Millisecond * 100)  
+				}  
+			}  
+		}()  
 	}
-	trackedTunnelsLock.Unlock()
-	if len(inTransition) != 0 {
-		return fmt.Errorf("Please allow the tunnel ‘%s’ to finish activating", inTransition)
-	}
-
-	// Stop those intersecting tunnels asynchronously.
-	go func() {
-		for _, t := range tt {
-			s.Stop(t)
-		}
-		for _, t := range tt {
-			state, err := s.State(t)
-			if err == nil && (state == TunnelStarted || state == TunnelStarting) {
-				log.Printf("[%s] Trying again to stop zombie tunnel", t)
-				s.Stop(t)
-				time.Sleep(time.Millisecond * 100)
-			}
-		}
-	}()
 	// After the stop process has begun, but before it's finished, we install the new one.
 	path, err := c.Path()
 	if err != nil {
