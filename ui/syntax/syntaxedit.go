@@ -18,6 +18,27 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// user32 procs for caret control.  
+//  
+// lxn/win does not wrap HideCaret/ShowCaret, so we bind them here.  
+// We need them to work around a RichEdit caret-painting bug (see  
+// highlightText): the caret is drawn by inverting pixels OUTSIDE the  
+// WM_PAINT cycle, so WM_SETREDRAW FALSE does not stop it from being  
+// painted, and nothing erases stale caret images afterwards.  
+var (  
+	user32         = windows.NewLazySystemDLL("user32.dll")  
+	procHideCaret  = user32.NewProc("HideCaret")  
+	procShowCaret  = user32.NewProc("ShowCaret")  
+)  
+  
+func hideCaret(hWnd win.HWND) {  
+	procHideCaret.Call(uintptr(hWnd))  
+}  
+  
+func showCaret(hWnd win.HWND) {  
+	procShowCaret.Call(uintptr(hWnd))  
+}
+
 type SyntaxEdit struct {
 	walk.WidgetBase
 	irich                           *win.IRichEditOle
@@ -275,6 +296,14 @@ func (se *SyntaxEdit) highlightText() error {
 	var origScroll win.POINT
 	win.SendMessage(hWnd, win.EM_GETSCROLLPOS, 0, uintptr(unsafe.Pointer(&origScroll)))
 	win.SendMessage(hWnd, win.EM_HIDESELECTION, win.TRUE, 0)
+	// BUGFIX(caret-trails): hide the caret for the whole format pass.  
+	// The EM_EXSETSEL loop below moves the caret once per highlight span.  
+	// The caret is painted by inverting pixels outside WM_PAINT, so  
+	// WM_SETREDRAW FALSE does NOT prevent it from being drawn, and stale  
+	// caret images are never erased -> "trailing cursor" vertical lines.  
+	// This was most visible on large configs (e.g. a big I1 value) when  
+	// typing immediately after opening the edit dialog.  
+	hideCaret(hWnd)
 	format := win.CHARFORMAT2{
 		CHARFORMAT: win.CHARFORMAT{
 			CbSize:    uint32(unsafe.Sizeof(win.CHARFORMAT2{})),
@@ -310,6 +339,10 @@ func (se *SyntaxEdit) highlightText() error {
 	win.SendMessage(hWnd, win.EM_SETSCROLLPOS, 0, uintptr(unsafe.Pointer(&origScroll)))
 	win.SendMessage(hWnd, win.EM_EXSETSEL, 0, uintptr(unsafe.Pointer(&origSelection)))
 	win.SendMessage(hWnd, win.EM_HIDESELECTION, win.FALSE, 0)
+	// BUGFIX(caret-trails): restore the caret now that the selection has  
+	// been moved back to its original position (see matching hideCaret  
+	// call above).  
+	showCaret(hWnd)
 	win.SendMessage(hWnd, win.WM_SETREDRAW, win.TRUE, 0)
 	win.RedrawWindow(hWnd, nil, 0, win.RDW_ERASE|win.RDW_FRAME|win.RDW_INVALIDATE|win.RDW_ALLCHILDREN)
 	win.SendMessage(hWnd, win.EM_SETEVENTMASK, 0, win.ENM_CHANGE)
@@ -539,8 +572,15 @@ func (se *SyntaxEdit) ApplyDPI(dpi int) {
 	hWnd := se.Handle()
 	hdc := win.GetDC(hWnd)
 	logPixels := win.GetDeviceCaps(hdc, win.LOGPIXELSY)
-	if se.yheight != 0 {
-		win.SendMessage(hWnd, win.EM_SETZOOM, uintptr(logPixels), uintptr(dpi))
+	if se.yheight != 0 {  
+		// BUGFIX(caret-trails): only set the zoom when it actually changes.  
+		// A zoomed RichEdit draws/erases the caret at unscaled coordinates,  
+		// which independently produces caret-trail artifacts on non-100%  
+		// DPI displays. Previously this ran on every ApplyDPI call after  
+		// the first, even when dpi == logPixels (zoom 1:1).  
+		if int(logPixels) != dpi {  
+			win.SendMessage(hWnd, win.EM_SETZOOM, uintptr(logPixels), uintptr(dpi))  
+		}  
 	}
 	se.yheight = 20 * 10 * dpi / int(logPixels)
 	win.ReleaseDC(hWnd, hdc)
