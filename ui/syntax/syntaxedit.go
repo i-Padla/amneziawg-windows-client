@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/lxn/walk"
@@ -50,6 +51,9 @@ type SyntaxEdit struct {
 	textChangedPublisher            walk.EventPublisher
 	privateKeyPublisher             walk.StringEventPublisher
 	blockUntunneledTrafficPublisher walk.IntEventPublisher
+
+	// highlightTimer debounces EN_CHANGE highlighting (see WndProc).  
+	highlightTimer *time.Timer  
 }
 
 type BlockState int
@@ -488,11 +492,20 @@ func (se *SyntaxEdit) WndProc(hWnd win.HWND, msg uint32, wParam, lParam uintptr)
 		se.textChangedPublisher.Publish()
 		return ret
 
-	case win.WM_COMMAND, win.WM_NOTIFY:
-		switch win.HIWORD(uint32(wParam)) {
-		case win.EN_CHANGE:
-			se.highlightText()
-			se.textChangedPublisher.Publish()
+	case win.WM_COMMAND, win.WM_NOTIFY:  
+		switch win.HIWORD(uint32(wParam)) {  
+		case win.EN_CHANGE:  
+			// BUGFIX(caret-trails): defer the EM_EXSETSEL format pass so it  
+			// doesn't run synchronously inside the edit notification (see  
+			// commit message / earlier comment). Each keystroke resets the  
+			// timer; highlighting runs once, shortly after typing pauses.  
+			if se.highlightTimer != nil {  
+				se.highlightTimer.Stop()  
+			}  
+			se.highlightTimer = time.AfterFunc(50*time.Millisecond, func() {  
+				se.Synchronize(func() { se.highlightText() })  
+			}) 
+			se.textChangedPublisher.Publish()  
 		}
 
 	case win.WM_PASTE:

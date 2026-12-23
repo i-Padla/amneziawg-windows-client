@@ -48,8 +48,12 @@ func NewOptionsPage() (*OptionsPage, error) {
 		return nil, err  
 	}  
 	disposables.Add(op)  
-	op.SetTitle(l18n.Sprintf("Options"))  
-	op.SetLayout(walk.NewVBoxLayout())  
+	op.SetTitle(l18n.Sprintf("Options")) 
+	// Align tab content to the top-left instead of the default centered  
+	// placement, so the checkboxes line up on the left edge.  
+	layout := walk.NewVBoxLayout()  
+	layout.SetAlignment(walk.AlignHNearVNear)   
+	op.SetLayout(layout)  
   
 	if op.intersectCB, err = walk.NewCheckBox(op); err != nil {  
 		return nil, err  
@@ -66,9 +70,26 @@ func NewOptionsPage() (*OptionsPage, error) {
 	op.scriptsCB.SetText(l18n.Sprintf("Allow &dangerous script execution (PreUp/PostUp/PreDown/PostDown)"))  
 	op.scriptsCB.SetToolTipText(l18n.Sprintf("Scripts run as Local System with full privileges. Enable only if you trust the tunnel configurations."))  
 	op.scriptsCB.SetChecked(readAdminBool("DangerousScriptExecution"))  
+	
 	op.scriptsCB.CheckedChanged().Attach(func() {  
+		// Only warn when ENABLING — disabling is always safe.  
+		if op.scriptsCB.Checked() {  
+			// Show a Yes/No warning before turning on script execution.  
+			// Scripts run as Local System, so this deserves an explicit  
+			// confirmation rather than just a tooltip.  
+			if walk.MsgBox(op.Form(),  
+				l18n.Sprintf("Dangerous Script Execution"),  
+				l18n.Sprintf("Scripts (PreUp/PostUp/PreDown/PostDown) run as Local System with full privileges. Enable only if you trust the tunnel configurations.\n\nEnable dangerous script execution?"),  
+				walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {  
+				// User declined — revert the checkbox without writing the  
+				// setting. SetChecked re-triggers CheckedChanged, so guard  
+				// against the recursion by checking the new state first.  
+				op.scriptsCB.SetChecked(false)  
+				return  
+			}  
+		}  
 		writeAdminBool("DangerousScriptExecution", op.scriptsCB.Checked())  
-	})  
+	}) 
   
 	walk.NewVSpacer(op)  
 	disposables.Spare()  
